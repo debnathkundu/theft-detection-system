@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video-retrieval-service
+  namespace: theft-detection
+  labels:
+    app: video-retrieval-service
+    tier: backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: video-retrieval-service
+  template:
+    metadata:
+      labels:
+        app: video-retrieval-service
+    spec:
+      containers:
+        - name: video-retrieval-service
+          image: acr.azurecr.io/video-retrieval-service:latest
+          ports:
+            - containerPort: 8002
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: database-url
+            - name: SERVICE_NAME
+              value: "video-retrieval-service"
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: jwt-secret
+            - name: VALID_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: api-keys
+            - name: AZURE_STORAGE_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: azure-storage-connection
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      nodeSelector:
+        nodepool: cpu
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-retrieval-service
+  namespace: theft-detection
+spec:
+  type: ClusterIP
+  selector:
+    app: video-retrieval-service
+  ports:
+    - port: 8002
+      targetPort: 8002
+      protocol: TCP

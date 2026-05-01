@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pos-integration-service
+  namespace: theft-detection
+  labels:
+    app: pos-integration-service
+    tier: backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: pos-integration-service
+  template:
+    metadata:
+      labels:
+        app: pos-integration-service
+    spec:
+      containers:
+        - name: pos-integration-service
+          image: acr.azurecr.io/pos-integration-service:latest
+          ports:
+            - containerPort: 8001
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: database-url
+            - name: SERVICE_NAME
+              value: "pos-integration-service"
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: jwt-secret
+            - name: VALID_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: theft-detection-secrets
+                  key: api-keys
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      nodeSelector:
+        nodepool: cpu
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pos-integration-service
+  namespace: theft-detection
+spec:
+  type: ClusterIP
+  selector:
+    app: pos-integration-service
+  ports:
+    - port: 8001
+      targetPort: 8001
+      protocol: TCP

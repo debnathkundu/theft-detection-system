@@ -1,0 +1,125 @@
+version: "3.8"
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: theft-detection-postgres
+    environment:
+      POSTGRES_USER: theft_user
+      POSTGRES_PASSWORD: theft_pass
+      POSTGRES_DB: theft_detection
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U theft_user -d theft_detection"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - theft-detection-network
+
+  # POS Integration Service
+  pos-integration-service:
+    build:
+      context: ../../services/pos-integration-service
+      dockerfile: Dockerfile
+    container_name: pos-integration-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://theft_user:theft_pass@postgres:5432/theft_detection
+      SERVICE_NAME: pos-integration-service
+      DEBUG: "True"
+      LOG_LEVEL: INFO
+      CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      API_KEY_SALT: dev-salt
+      VALID_API_KEYS: dev-api-key-12345,prod-api-key-67890
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../../services/pos-integration-service:/app
+      - ../../shared:/app/shared
+    networks:
+      - theft-detection-network
+    command: >
+      sh -c "
+        echo 'Waiting for database...' &&
+        sleep 5 &&
+        echo 'Running database migrations...' &&
+        alembic upgrade head &&
+        echo 'Starting POS Integration Service...' &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+      "
+
+  # Video Retrieval Service
+  video-retrieval-service:
+    build:
+      context: ../../services/video-retrieval-service
+      dockerfile: Dockerfile
+    container_name: video-retrieval-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://theft_user:theft_pass@postgres:5432/theft_detection
+      SERVICE_NAME: video-retrieval-service
+      DEBUG: "True"
+      LOG_LEVEL: INFO
+      CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      API_KEY_SALT: dev-salt
+      VALID_API_KEYS: dev-api-key-12345,prod-api-key-67890
+      AZURE_STORAGE_CONNECTION_STRING: ""
+      AZURE_STORAGE_CONTAINER_NAME: video-clips
+      VIDEO_URL_EXPIRATION: "3600"
+    ports:
+      - "8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../../services/video-retrieval-service:/app
+      - ../../shared:/app/shared
+    networks:
+      - theft-detection-network
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --reload
+
+  # Redis (for caching and message queue)
+  redis:
+    image: redis:7-alpine
+    container_name: theft-detection-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - theft-detection-network
+
+  # pgAdmin (optional - database management UI)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: theft-detection-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@theftdetection.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - theft-detection-network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  theft-detection-network:
+    driver: bridge
